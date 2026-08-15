@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Field Telemetry</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/4.3.7/mqtt.min.js"></script>
+<style>
+  :root{
+    --bg:#11151a;
+    --panel:#1a2129;
+    --panel-2:#151b21;
+    --border:#2a3440;
+    --text:#e7edf2;
+    --dim:#7c8a99;
+    --dimmer:#4b5764;
+    --ok:#48d68a;
+    --warn:#f0a83f;
+    --alert:#f05a52;
+    --data:#5fc9dd;
+    --mono: 'IBM Plex Mono', monospace;
+    --sans: 'IBM Plex Sans', sans-serif;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0;
+    background:
+      radial-gradient(circle at 15% 0%, rgba(95,201,221,0.06), transparent 40%),
+      var(--bg);
+    color:var(--text);
+    font-family:var(--sans);
+    padding:28px 20px 60px;
+  }
+  .wrap{max-width:1180px;margin:0 auto;}
+
+  /* ---------- Header ---------- */
+  header{
+    display:flex;justify-content:space-between;align-items:flex-end;
+    flex-wrap:wrap;gap:16px;
+    margin-bottom:22px;
+    padding-bottom:18px;
+    border-bottom:1px solid var(--border);
+  }
+  .eyebrow{
+    font-family:var(--mono);font-size:11px;letter-spacing:.18em;
+    color:var(--data);text-transform:uppercase;margin:0 0 6px;
+  }
+  h1{margin:0;font-size:26px;font-weight:700;letter-spacing:-0.01em;}
+  .status-pill{
+    display:flex;align-items:center;gap:9px;
+    font-family:var(--mono);font-size:12.5px;color:var(--dim);
+    background:var(--panel);border:1px solid var(--border);
+    padding:8px 14px;border-radius:999px;
+  }
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--dimmer);position:relative;flex-shrink:0;}
+  .dot.live{background:var(--ok);}
+  .dot.live::after{
+    content:'';position:absolute;inset:-4px;border-radius:50%;
+    border:1px solid var(--ok);opacity:.6;
+    animation:ping 1.8s ease-out infinite;
+  }
+  .dot.bad{background:var(--alert);}
+  @keyframes ping{0%{transform:scale(.6);opacity:.7;}100%{transform:scale(2.1);opacity:0;}}
+
+  /* ---------- Config bar ---------- */
+  .config{
+    display:flex;gap:10px;flex-wrap:wrap;align-items:center;
+    background:var(--panel);border:1px solid var(--border);
+    border-radius:10px;padding:12px 14px;margin-bottom:24px;
+    font-family:var(--mono);font-size:12.5px;
+  }
+  .config label{color:var(--dim);margin-right:2px;}
+  .config input{
+    background:var(--panel-2);border:1px solid var(--border);color:var(--text);
+    font-family:var(--mono);font-size:12.5px;padding:6px 9px;border-radius:6px;
+    width:190px;
+  }
+  .config input:focus{outline:1px solid var(--data);border-color:var(--data);}
+  .config button{
+    font-family:var(--mono);font-size:12px;letter-spacing:.04em;
+    background:var(--data);color:#0b1216;border:none;
+    padding:7px 14px;border-radius:6px;font-weight:600;cursor:pointer;
+    text-transform:uppercase;
+  }
+  .config button:hover{filter:brightness(1.1);}
+
+  /* ---------- Sensor grid ---------- */
+  .section-label{
+    font-family:var(--mono);font-size:11px;letter-spacing:.16em;
+    color:var(--dim);text-transform:uppercase;margin:0 0 12px;
+  }
+  .grid{
+    display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));
+    gap:14px;margin-bottom:30px;
+  }
+  .card{
+    background:var(--panel);border:1px solid var(--border);
+    border-top:3px solid var(--dimmer);
+    border-radius:10px;padding:16px 16px 14px;
+    transition:border-color .3s;
+  }
+  .card.ok{border-top-color:var(--ok);}
+  .card.warn{border-top-color:var(--warn);}
+  .card.stale{border-top-color:var(--dimmer);opacity:.55;}
+  .card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;}
+  .card .name{font-size:15px;font-weight:600;color:var(--text);line-height:1.3;}
+  .card .name.unnamed{color:var(--dim);font-weight:500;font-style:italic;}
+  .card .mac{font-family:var(--mono);font-size:10.5px;color:var(--dimmer);letter-spacing:.02em;margin-top:2px;}
+  .edit-btn{
+    background:transparent;border:1px solid var(--border);color:var(--dim);
+    font-family:var(--mono);font-size:10px;text-transform:uppercase;letter-spacing:.04em;
+    padding:4px 8px;border-radius:5px;cursor:pointer;flex-shrink:0;
+  }
+  .edit-btn:hover{border-color:var(--data);color:var(--data);}
+  .card .temp{font-family:var(--mono);font-size:32px;font-weight:600;color:var(--text);margin:6px 0 2px;}
+  .card .temp span{font-size:16px;color:var(--dim);font-weight:400;}
+  .card .row{
+    display:flex;justify-content:space-between;
+    font-family:var(--mono);font-size:12px;color:var(--dim);
+    margin-top:10px;padding-top:10px;border-top:1px solid var(--border);
+  }
+  .card .row div{display:flex;flex-direction:column;gap:2px;}
+  .card .row b{color:var(--text);font-weight:500;font-size:13px;}
+  .card .seen{
+    font-family:var(--mono);font-size:10.5px;color:var(--dimmer);
+    margin-top:10px;
+  }
+  .edit-form .field{margin-bottom:9px;}
+  .edit-form label{display:block;font-family:var(--mono);font-size:10px;color:var(--dim);margin-bottom:4px;text-transform:uppercase;letter-spacing:.03em;}
+  .edit-form input{
+    width:100%;background:var(--panel-2);border:1px solid var(--border);color:var(--text);
+    font-family:var(--mono);font-size:12.5px;padding:6px 8px;border-radius:5px;
+  }
+  .edit-form input:focus{outline:none;border-color:var(--data);}
+  .edit-hint{font-family:var(--mono);font-size:10px;color:var(--dimmer);margin:-4px 0 10px;line-height:1.4;}
+  .edit-actions{display:flex;gap:8px;margin-top:2px;}
+  .edit-actions button{
+    flex:1;font-family:var(--mono);font-size:11px;font-weight:600;text-transform:uppercase;
+    padding:7px;border-radius:6px;cursor:pointer;border:none;letter-spacing:.03em;
+  }
+  .edit-actions .save{background:var(--data);color:#0b1216;}
+  .edit-actions .save:hover{filter:brightness(1.1);}
+  .edit-actions .cancel{background:var(--panel-2);color:var(--dim);border:1px solid var(--border);}
+  .edit-actions .cancel:hover{color:var(--text);}
+  .empty-state{
+    grid-column:1/-1;
+    border:1px dashed var(--border);border-radius:10px;
+    padding:30px;text-align:center;color:var(--dim);
+    font-family:var(--mono);font-size:12.5px;
+  }
+
+  /* ---------- Two-column: settings + log ---------- */
+  .lower{display:grid;grid-template-columns:340px 1fr;gap:16px;}
+  @media (max-width:800px){.lower{grid-template-columns:1fr;}}
+
+  .panel{
+    background:var(--panel);border:1px solid var(--border);
+    border-radius:10px;padding:18px;
+  }
+  .panel h2{
+    margin:0 0 14px;font-size:14px;font-weight:600;
+    display:flex;align-items:center;gap:8px;
+  }
+  .panel h2::before{content:'';width:6px;height:6px;background:var(--data);border-radius:1px;}
+
+  .field{margin-bottom:12px;}
+  .field label{
+    display:block;font-family:var(--mono);font-size:11px;
+    color:var(--dim);margin-bottom:5px;text-transform:uppercase;letter-spacing:.04em;
+  }
+  .field input{
+    width:100%;background:var(--panel-2);border:1px solid var(--border);
+    color:var(--text);font-family:var(--mono);font-size:13px;
+    padding:8px 10px;border-radius:6px;
+  }
+  .field input:focus{outline:none;border-color:var(--data);}
+  .toggle-row{
+    display:flex;align-items:center;justify-content:space-between;
+    margin-bottom:14px;font-family:var(--mono);font-size:12.5px;color:var(--dim);
+  }
+  .switch{position:relative;width:38px;height:20px;flex-shrink:0;}
+  .switch input{opacity:0;width:0;height:0;}
+  .slider{
+    position:absolute;inset:0;background:var(--panel-2);border:1px solid var(--border);
+    border-radius:999px;cursor:pointer;transition:.2s;
+  }
+  .slider::before{
+    content:'';position:absolute;width:14px;height:14px;left:2px;top:2px;
+    background:var(--dim);border-radius:50%;transition:.2s;
+  }
+  .switch input:checked + .slider{background:rgba(72,214,138,0.15);border-color:var(--ok);}
+  .switch input:checked + .slider::before{transform:translateX(18px);background:var(--ok);}
+
+  .phone-note{
+    font-family:var(--mono);font-size:10.5px;color:var(--dimmer);
+    margin:-4px 0 14px;line-height:1.5;
+  }
+
+  .save-btn{
+    width:100%;background:var(--data);color:#0b1216;border:none;
+    font-family:var(--mono);font-weight:600;font-size:12.5px;letter-spacing:.04em;
+    text-transform:uppercase;padding:10px;border-radius:7px;cursor:pointer;
+    margin-top:4px;
+  }
+  .save-btn:hover{filter:brightness(1.1);}
+  .save-btn:disabled{opacity:.4;cursor:not-allowed;}
+
+  /* ---------- Event log (serial-monitor styled) ---------- */
+  .log-box{
+    background:var(--panel-2);border:1px solid var(--border);
+    border-radius:8px;height:340px;overflow-y:auto;
+    font-family:var(--mono);font-size:12px;padding:12px 14px;
+  }
+  .log-line{padding:3px 0;border-bottom:1px solid rgba(255,255,255,0.03);display:flex;gap:10px;}
+  .log-line .t{color:var(--dimmer);flex-shrink:0;}
+  .log-line .m{color:var(--text);word-break:break-word;}
+  .log-line.alert .m{color:var(--alert);}
+  .log-line.power .m{color:var(--warn);}
+  .log-line.settings .m{color:var(--data);}
+  .log-empty{color:var(--dimmer);padding:6px 0;}
+
+  ::-webkit-scrollbar{width:8px;}
+  ::-webkit-scrollbar-thumb{background:var(--border);border-radius:4px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div>
+      <p class="eyebrow">Pemmado &middot; Field Gateway</p>
+      <h1>Telemetry Console</h1>
+    </div>
+    <div class="status-pill">
+      <div class="dot" id="statusDot"></div>
+      <span id="statusText">Not connected</span>
+    </div>
+  </header>
+
+  <div class="config">
+    <label>Broker (wss)</label>
+    <input id="cfgBroker" value="broker.hivemq.com" />
+    <label>Port</label>
+    <input id="cfgPort" value="8884" style="width:70px" />
+    <label>Topic prefix</label>
+    <input id="cfgPrefix" value="ruuvi" />
+    <button id="connectBtn">Connect</button>
+  </div>
+
+  <p class="section-label">Sensors</p>
+  <div class="grid" id="sensorGrid">
+    <div class="empty-state">No sensor data yet — waiting on <span id="topicHint">ruuvi/sensors/#</span></div>
+  </div>
+
+  <div class="lower">
+    <div class="panel">
+      <h2>Alert thresholds</h2>
+      <div class="field">
+        <label>Min temp (°C)</label>
+        <input type="number" step="0.1" id="minTemp" value="18.0" />
+      </div>
+      <div class="field">
+        <label>Max temp (°C)</label>
+        <input type="number" step="0.1" id="maxTemp" value="28.0" />
+      </div>
+      <div class="toggle-row">
+        <span>Alerts enabled</span>
+        <label class="switch">
+          <input type="checkbox" id="alertsEnabled" checked>
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="field">
+        <label>Phone 1 (SMS builds only)</label>
+        <input id="phone1" placeholder="+254700000000" />
+      </div>
+      <div class="field">
+        <label>Phone 2 (SMS builds only)</label>
+        <input id="phone2" placeholder="+254700000000" />
+      </div>
+      <p class="phone-note">Ignored by the WiFi-only firmware — it has no SMS path. Leave blank if that's what's deployed.</p>
+      <button class="save-btn" id="saveBtn" disabled>Push settings to device</button>
+    </div>
+
+    <div class="panel">
+      <h2>Event log</h2>
+      <div class="log-box" id="logBox">
+        <div class="log-empty">Connect to a broker to see alerts and settings acks stream in.</div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+let mqttClient = null;
+const sensors = {}; // mac -> {temp, hum, pres, batt, rssi, power, seen}
+let prefix = 'ruuvi';
+// Names now live on the device (shared with anyone viewing this dashboard).
+// Threshold overrides stay local to this browser - a per-viewer monitoring
+// preference, not something that needs to be identical for everyone.
+let sensorNames = {};   // mac -> name, sourced from device telemetry/ack - not persisted here
+let sensorConfigs = {}; // mac -> {minTemp, maxTemp} - persisted locally, per-sensor overrides
+let editingMac = null;  // mac currently open in the inline editor, or null
+let refreshTimer = null;
+
+async function loadConfigs(){
+  try {
+    const r = await window.storage.get('sensor-configs', false);
+    sensorConfigs = r ? JSON.parse(r.value) : {};
+  } catch (e) {
+    sensorConfigs = {}; // no saved configs yet, or storage unavailable
+  }
+  renderSensors();
+}
+
+async function saveConfig(mac, cfg){
+  sensorConfigs[mac] = cfg;
+  try {
+    const result = await window.storage.set('sensor-configs', JSON.stringify(sensorConfigs), false);
+    if (!result) logEvent('_sys', 'Warning: threshold override may not have saved');
+  } catch (e) {
+    logEvent('_sys', 'Failed to save threshold override: ' + (e && e.message ? e.message : e));
+  }
+}
+
+const statusDot = document.getElementById('statusDot');
+const statusText = document.getElementById('statusText');
+const grid = document.getElementById('sensorGrid');
+const logBox = document.getElementById('logBox');
+const connectBtn = document.getElementById('connectBtn');
+const saveBtn = document.getElementById('saveBtn');
+
+function setStatus(state, label){
+  statusDot.className = 'dot ' + (state === 'live' ? 'live' : state === 'bad' ? 'bad' : '');
+  statusText.textContent = label;
+}
+
+function logEvent(topic, msg){
+  if (logBox.querySelector('.log-empty')) logBox.innerHTML = '';
+  const line = document.createElement('div');
+  let cls = '';
+  if (topic.includes('alerts')) cls = 'alert';
+  else if (/power/i.test(msg)) cls = 'power';
+  else if (topic.includes('settings')) cls = 'settings';
+  line.className = 'log-line ' + cls;
+  const time = new Date().toLocaleTimeString();
+  line.innerHTML = `<span class="t">${time}</span><span class="m">${msg}</span>`;
+  logBox.prepend(line);
+  while (logBox.children.length > 200) logBox.removeChild(logBox.lastChild);
+}
+
+function renderSensors(){
+  // Skip the periodic rebuild while a card's editor is open, so an in-progress
+  // edit doesn't get wiped out from under the user every 3 seconds.
+  if (editingMac) return;
+  buildGrid();
+}
+
+function buildGrid(){
+  const macs = Object.keys(sensors);
+  if (macs.length === 0){
+    grid.innerHTML = `<div class="empty-state">No sensor data yet — waiting on <span id="topicHint">${prefix}/sensors/#</span></div>`;
+    return;
+  }
+  const globalMin = parseFloat(document.getElementById('minTemp').value);
+  const globalMax = parseFloat(document.getElementById('maxTemp').value);
+
+  grid.innerHTML = '';
+  macs.forEach(mac => {
+    const d = sensors[mac];
+    const cfg = sensorConfigs[mac] || {};
+    const name = sensorNames[mac] || '';
+    const card = document.createElement('div');
+
+    if (mac === editingMac) {
+      card.className = 'card';
+      card.innerHTML = `
+        <div class="edit-form">
+          <div class="field">
+            <label>Location name (saved to the device)</label>
+            <input type="text" id="edit-name" placeholder="e.g. Kitchen fridge" value="${name.replace(/"/g,'&quot;')}" />
+          </div>
+          <div class="field">
+            <label>Min temp override (°C, this browser only)</label>
+            <input type="number" step="0.1" id="edit-min" placeholder="default ${globalMin}" value="${cfg.minTemp ?? ''}" />
+          </div>
+          <div class="field">
+            <label>Max temp override (°C, this browser only)</label>
+            <input type="number" step="0.1" id="edit-max" placeholder="default ${globalMax}" value="${cfg.maxTemp ?? ''}" />
+          </div>
+          <p class="edit-hint">The name is pushed to the gateway, so everyone viewing this dashboard sees it. Min/max overrides stay local to this browser. ${mac}</p>
+          <div class="edit-actions">
+            <button class="cancel" data-action="cancel" data-mac="${mac}">Cancel</button>
+            <button class="save" data-action="save" data-mac="${mac}">Save</button>
+          </div>
+        </div>
+      `;
+      grid.appendChild(card);
+      return;
+    }
+
+    const ageSec = Math.floor((Date.now() - d.seenAt) / 1000);
+    const effMin = cfg.minTemp !== undefined && cfg.minTemp !== null && cfg.minTemp !== '' ? parseFloat(cfg.minTemp) : globalMin;
+    const effMax = cfg.maxTemp !== undefined && cfg.maxTemp !== null && cfg.maxTemp !== '' ? parseFloat(cfg.maxTemp) : globalMax;
+
+    let cardClass = 'ok';
+    if (ageSec > 60) cardClass = 'stale';
+    else if (d.temp < effMin || d.temp > effMax) cardClass = 'warn';
+
+    card.className = 'card ' + cardClass;
+    card.innerHTML = `
+      <div class="card-head">
+        <div>
+          <div class="name ${name ? '' : 'unnamed'}">${name ? name : 'Unnamed sensor'}</div>
+          <div class="mac">${mac}</div>
+        </div>
+        <button class="edit-btn" data-action="edit" data-mac="${mac}">Edit</button>
+      </div>
+      <div class="temp">${d.temp.toFixed(1)}<span>°C</span></div>
+      <div class="row">
+        <div><b>${d.hum.toFixed(0)}%</b>humidity</div>
+        <div><b>${d.pres.toFixed(0)}</b>hPa</div>
+        <div><b>${d.batt.toFixed(2)}V</b>batt</div>
+        <div><b>${d.rssi}</b>dBm</div>
+      </div>
+      <div class="seen">last seen ${ageSec}s ago &middot; mains ${d.power === 'on' ? 'ON' : 'OFF'} &middot; range ${effMin}–${effMax}°C</div>
+    `;
+    grid.appendChild(card);
+  });
+}
+
+// Delegate clicks for edit/save/cancel buttons rendered inside cards
+grid.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-action]');
+  if (!btn) return;
+  const mac = btn.dataset.mac;
+  const action = btn.dataset.action;
+
+  if (action === 'edit') {
+    editingMac = mac;
+    buildGrid();
+  } else if (action === 'cancel') {
+    editingMac = null;
+    buildGrid();
+  } else if (action === 'save') {
+    const name = document.getElementById('edit-name').value.trim();
+    const minVal = document.getElementById('edit-min').value.trim();
+    const maxVal = document.getElementById('edit-max').value.trim();
+
+    // Name goes to the device, so every viewer sees the same label.
+    if (mqttClient && mqttClient.connected) {
+      mqttClient.publish(`${prefix}/labels/command`, JSON.stringify({ mac, name }));
+      sensorNames[mac] = name; // optimistic update; the device ack will confirm shortly
+      logEvent(`${prefix}/labels/command`, `Requested label "${name || '(cleared)'}" for ${mac}`);
+    } else {
+      logEvent('_sys', 'Not connected - name was not sent to the device');
+    }
+
+    // Threshold overrides stay local to this browser.
+    const cfg = {};
+    if (minVal !== '') cfg.minTemp = parseFloat(minVal);
+    if (maxVal !== '') cfg.maxTemp = parseFloat(maxVal);
+    saveConfig(mac, cfg);
+
+    editingMac = null;
+    buildGrid();
+  }
+});
+
+refreshTimer = setInterval(renderSensors, 3000);
+
+connectBtn.addEventListener('click', () => {
+  if (mqttClient) {
+    mqttClient.end(true);
+    mqttClient = null;
+  }
+
+  const broker = document.getElementById('cfgBroker').value.trim();
+  const port = document.getElementById('cfgPort').value.trim();
+  prefix = document.getElementById('cfgPrefix').value.trim() || 'ruuvi';
+  document.getElementById('topicHint').textContent = `${prefix}/sensors/#`;
+
+  const url = `wss://${broker}:${port}/mqtt`;
+  setStatus('connecting', 'Connecting…');
+  logEvent('_sys', `Connecting to ${url}`);
+
+  mqttClient = mqtt.connect(url, {
+    clientId: 'dash-' + Math.random().toString(16).slice(2, 8),
+    clean: true,
+    connectTimeout: 8000,
+    reconnectPeriod: 4000,
+  });
+
+  mqttClient.on('connect', () => {
+    setStatus('live', `Live · ${broker}`);
+    logEvent('_sys', 'Connected to broker');
+    saveBtn.disabled = false;
+    mqttClient.subscribe(`${prefix}/sensors/#`);
+    mqttClient.subscribe(`${prefix}/alerts`);
+    mqttClient.subscribe(`${prefix}/settings/status`);
+    mqttClient.subscribe(`${prefix}/labels/status`);
+  });
+
+  mqttClient.on('reconnect', () => setStatus('connecting', 'Reconnecting…'));
+
+  mqttClient.on('close', () => {
+    setStatus('bad', 'Disconnected');
+    saveBtn.disabled = true;
+  });
+
+  mqttClient.on('error', (err) => {
+    setStatus('bad', 'Connection error');
+    logEvent('_sys', 'Error: ' + (err && err.message ? err.message : err));
+  });
+
+  mqttClient.on('message', (topic, payload) => {
+    const msg = payload.toString();
+
+    if (topic.startsWith(`${prefix}/sensors/`)) {
+      try {
+        const data = JSON.parse(msg);
+        sensors[data.mac] = {
+          temp: data.temp, hum: data.hum, pres: data.pres,
+          batt: data.batt, rssi: data.rssi, power: data.power,
+          seenAt: Date.now()
+        };
+        // The device is the source of truth for the name - every viewer
+        // sees the same label without needing to set it themselves.
+        if (data.name !== undefined) sensorNames[data.mac] = data.name;
+        renderSensors();
+      } catch (e) { /* ignore malformed payload */ }
+      return;
+    }
+
+    if (topic === `${prefix}/labels/status`) {
+      try {
+        const ack = JSON.parse(msg);
+        if (ack.mac) {
+          sensorNames[ack.mac] = ack.name || '';
+          renderSensors();
+        }
+      } catch (e) { /* ignore malformed ack */ }
+      logEvent(topic, msg);
+      return;
+    }
+
+    if (topic === `${prefix}/alerts`) {
+      logEvent(topic, msg);
+      return;
+    }
+
+    if (topic === `${prefix}/settings/status`) {
+      try {
+        const s = JSON.parse(msg);
+        if (s.minTemp !== undefined) document.getElementById('minTemp').value = s.minTemp;
+        if (s.maxTemp !== undefined) document.getElementById('maxTemp').value = s.maxTemp;
+        if (s.enabled !== undefined) document.getElementById('alertsEnabled').checked = s.enabled;
+        if (s.phone1) document.getElementById('phone1').value = s.phone1;
+        if (s.phone2) document.getElementById('phone2').value = s.phone2;
+        logEvent(topic, 'Device settings synced: ' + msg);
+      } catch (e) {
+        logEvent(topic, msg);
+      }
+      return;
+    }
+  });
+});
+
+saveBtn.addEventListener('click', () => {
+  if (!mqttClient || !mqttClient.connected) return;
+  const payload = {
+    minTemp: parseFloat(document.getElementById('minTemp').value),
+    maxTemp: parseFloat(document.getElementById('maxTemp').value),
+    enabled: document.getElementById('alertsEnabled').checked,
+    phone1: document.getElementById('phone1').value.trim(),
+    phone2: document.getElementById('phone2').value.trim(),
+  };
+  mqttClient.publish(`${prefix}/settings/command`, JSON.stringify(payload));
+  logEvent(`${prefix}/settings/command`, 'Pushed: ' + JSON.stringify(payload));
+});
+
+// Load any saved sensor labels, then auto-connect on load with defaults
+loadConfigs();
+connectBtn.click();
+</script>
+</body>
+</html>
